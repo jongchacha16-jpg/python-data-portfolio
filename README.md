@@ -37,7 +37,7 @@
 | # | 프로젝트 | 한 줄 요약 | 핵심 스택 | 상세 |
 |---|---|---|---|---|
 | 1 | [**표정 분류 CNN → 이모지 매칭**](./인공지능%20프로젝트) | 3년 묵은 미완성 과제를 버그 수정·재학습으로 완성, 제로샷 LLM과 성능 비교까지 | TensorFlow/Keras | [노션 ↗](https://topaz-soarer-390.notion.site/3cc28debe9df80848e44ff9232978b7c) |
-| 2 | [**Photo2Emoji 서비스**](./photo2emoji-service) | 위 파이프라인을 `POST /predict` API로 제품화 (pytest 10개·Docker 검증) | FastAPI, Docker | [노션 ↗](https://topaz-soarer-390.notion.site/3ff28debe9df8032a368e18059c584cd) |
+| 2 | [**Photo2Emoji 서비스**](./photo2emoji-service) | 위 파이프라인을 `POST /predict` API로 제품화 (pytest 10개·Docker 검증·CI) | FastAPI, Docker, GitHub Actions | [노션 ↗](https://topaz-soarer-390.notion.site/3ff28debe9df8032a368e18059c584cd) |
 | 3 | [**분산 DB 회의실 예약**](./분산처리시스템_프로젝트) | MongoDB Replica Set failover 실측 + 보안 감사 2회 | MongoDB, Docker | [노션 ↗](https://topaz-soarer-390.notion.site/3ff28debe9df80f2ac09e4bdb2e648a3) |
 | 4 | [**와인 품질 회귀분석**](./회귀분석_조별과제) | 두 개 트랙 재검증 — 주장·절차 13건 중 12건 정정 | statsmodels | [노션 ↗](https://topaz-soarer-390.notion.site/3cc28debe9df80e5bf7ecbf4ea0437d0) |
 | 5 | [**뇌졸중 발병 예측**](./데사프_프로젝트) | "정확도 95%의 함정"을 불균형 관점으로 재구축 | scikit-learn | [노션 ↗](https://topaz-soarer-390.notion.site/65628debe9df830eb87381195d7f537e) |
@@ -82,6 +82,12 @@
 
 - `POST /predict` — 사진 업로드 → 확률 벡터·클래스·확신도·이모지 JSON 응답
 - **pytest 10개 통과**, venv·Docker 컨테이너 **양쪽에서 실측 응답 확인**
+- **GitHub Actions CI**(2026-12-02) — 푸시마다 매칭 규칙 4개를 자동 실행합니다. 나머지
+  6개는 CNN 가중치(gitignore)가 필요해 러너에서 스킵되므로, **초록불이 10개 검증을
+  뜻하지 않습니다.** 그래서 매칭 테스트가 스킵되면 빌드를 실패시키는 단계를 따로 뒀습니다 —
+  전부 스킵된 채 초록인 상태가 이 저장소가 경계하는 바로 그 숫자이기 때문입니다.
+  CI를 붙이면서 테스트 자신의 결함도 찾았습니다(스킵 조건이 작성자 홈 경로를 보고 있어
+  다른 머신에서는 10개가 전부 스킵됐습니다).
 - 매칭 규칙은 다시 짜지 않고 **노트북 로직을 그대로** 옮겼습니다 — 서비스 쪽에서 "개선"하면
   노트북의 검증 결과가 더 이상 그 서비스를 설명하지 못하기 때문입니다. 두 쪽이 갈라지지
   않도록 매핑표 개수를 단언하는 테스트로 묶어뒀습니다.

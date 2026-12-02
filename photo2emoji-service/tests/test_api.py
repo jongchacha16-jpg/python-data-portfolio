@@ -1,5 +1,21 @@
 # -*- coding: utf-8 -*-
-"""Photo2Emoji API 테스트 — 실제 FER 테스트 이미지로 end-to-end 검증."""
+"""Photo2Emoji API 테스트 — 모델을 실제로 로드해 end-to-end 검증.
+
+**스킵 게이트는 가중치를 본다.** 이전에는 FER 테스트 이미지 폴더(작성자 홈
+디렉터리를 가리키는 하드코딩된 절대경로)의 존재를 모듈 수준에서 검사했는데,
+그 폴더는 **어느 테스트에도 실질적으로 필요하지 않았고**
+대신 아래 6개를 실제로 막는 `model_fixed.keras`는 검사하지 않았다. 결과적으로
+남의 머신이나 CI에서는 매칭 규칙 테스트까지 함께 스킵되면서 전부 초록으로 보였다.
+
+지금은 경로 상수가 `app.main.MODEL_PATH`(환경변수 `MODEL_PATH`로 바꿀 수 있다)이고,
+모델을 필요로 하지 않는 4개는 `test_matching.py`로 분리했다.
+
+**입력 이미지는 생성한다.** 아래 테스트는 응답 구조·확률 합·확신도 범위만 단정하고
+예측 클래스의 정답 여부는 단정하지 않으므로(모델 정확도 0.5954), 실제 표정 사진이
+필요하지 않다. 생성 이미지를 쓰면 저장소에 없는 데이터셋에 대한 의존이 사라지고,
+덤으로 임의 크기·컬러 입력이 `_preprocess`를 통과하는지까지 확인하게 된다.
+"""
+import importlib.util
 import io
 import math
 from pathlib import Path
@@ -7,14 +23,23 @@ from pathlib import Path
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
-from app.main import app
-from app.matching import FER, assign_emoji, build_mapping
+from app.main import MODEL_PATH, app
+from app.matching import FER
 
-FER_TEST_DIR = Path("/Users/chanjong/develop/python/인공지능 프로젝트/data/test")
+# 전제조건은 두 가지고 서로 독립이다. 무엇이 없어서 스킵됐는지 메시지에서 바로
+# 읽히지 않으면 "왜 스킵되지"를 다시 파봐야 하므로 둘을 구분해 적는다.
+# find_spec 은 tensorflow 를 import 하지 않아 수집 비용이 없다.
+_MISSING = []
+if not Path(MODEL_PATH).exists():
+    _MISSING.append(f"가중치 {MODEL_PATH}")
+if importlib.util.find_spec("tensorflow") is None:
+    _MISSING.append("tensorflow (requirements.txt)")
 
 pytestmark = pytest.mark.skipif(
-    not FER_TEST_DIR.exists(), reason="FER 테스트 이미지가 로컬에 없음"
+    bool(_MISSING),
+    reason="없음: " + " / ".join(_MISSING) + " — README '모델 출처와 재현' 참고",
 )
 
 
@@ -25,8 +50,15 @@ def client():
         yield c
 
 
-def _first_image(cls: str) -> Path:
-    return sorted((FER_TEST_DIR / cls).glob("*.png"))[0]
+def _png(size=(48, 48), mode="L") -> bytes:
+    """결정적인 테스트 이미지. 균일한 회색이 아니라 기울기를 넣는다 —
+    단색 입력은 전처리 버그(예: 정규화 누락)를 가려버린다."""
+    w, h = size
+    grad = np.tile(np.linspace(0, 255, w, dtype=np.uint8), (h, 1))
+    img = Image.fromarray(grad, mode="L").convert(mode)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
 
 
 # --- /health -------------------------------------------------------------
@@ -42,8 +74,7 @@ def test_health(client):
 # --- /predict 구조 검증 ---------------------------------------------------
 
 def test_predict_structure(client):
-    img = _first_image("happy")
-    r = client.post("/predict", files={"file": (img.name, img.read_bytes(), "image/png")})
+    r = client.post("/predict", files={"file": ("gradient.png", _png(), "image/png")})
     assert r.status_code == 200
     body = r.json()
 
@@ -58,11 +89,13 @@ def test_predict_structure(client):
     assert body["emoji_name"]
 
 
-@pytest.mark.parametrize("cls", ["happy", "surprised"])
-def test_predict_plausible(client, cls):
-    """정확한 클래스는 단정하지 않는다(모델 정확도 0.5954) — 구조와 범위만 검증."""
-    img = _first_image(cls)
-    r = client.post("/predict", files={"file": (img.name, img.read_bytes(), "image/png")})
+@pytest.mark.parametrize("size,mode", [((200, 150), "RGB"), ((17, 93), "L")])
+def test_predict_accepts_arbitrary_input(client, size, mode):
+    """임의 크기·컬러 입력이 48×48 그레이스케일로 변환돼 처리된다.
+
+    정확한 클래스는 단정하지 않는다(모델 정확도 0.5954) — 구조와 범위만 본다.
+    """
+    r = client.post("/predict", files={"file": ("x.png", _png(size, mode), "image/png")})
     assert r.status_code == 200
     body = r.json()
     assert body["predicted_class"] in FER
@@ -80,46 +113,3 @@ def test_predict_non_image(client):
 def test_predict_empty_file(client):
     r = client.post("/predict", files={"file": ("empty.png", b"", "image/png")})
     assert 400 <= r.status_code < 500
-
-
-# --- 매칭 규칙 단위 테스트 (파이프라인 노트북 §6 예시와 동일해야 함) --------
-
-@pytest.fixture(scope="module")
-def mapping():
-    return build_mapping(str(Path(__file__).resolve().parent.parent / "emoji_df.csv"))
-
-
-def _vec(**kw):
-    v = np.zeros(7)
-    for cls, p in kw.items():
-        v[FER.index(cls)] = p
-    return v
-
-
-def test_matching_happy_strong(mapping):
-    """확신도 0.92 → happy의 강한(0.9) 이모지 계열."""
-    emoji, cls, conf, name = assign_emoji(_vec(happy=0.92, neutral=0.05, surprised=0.03), mapping)
-    assert cls == "happy" and math.isclose(conf, 0.92)
-    row = mapping[mapping.emoji == emoji].iloc[0]
-    assert row.intensity == 0.90, f"강한 이모지가 아님: {emoji} ({row.intensity})"
-
-
-def test_matching_sad(mapping):
-    emoji, cls, conf, name = assign_emoji(_vec(sad=0.88, fearful=0.07, neutral=0.05), mapping)
-    assert cls == "sad"
-    assert mapping[mapping.emoji == emoji].iloc[0].fer == "sad"
-
-
-def test_matching_low_confidence_weak(mapping):
-    """확신도 0.35 → happy의 약한(0.3) 이모지 계열."""
-    emoji, cls, conf, name = assign_emoji(_vec(happy=0.35, neutral=0.33, sad=0.32), mapping)
-    assert cls == "happy"
-    row = mapping[mapping.emoji == emoji].iloc[0]
-    assert row.intensity == 0.30, f"약한 이모지가 아님: {emoji} ({row.intensity})"
-
-
-def test_matching_table_counts(mapping):
-    """매핑표는 파이프라인 노트북과 동일하게 54/105."""
-    assert len(mapping) == 54
-    counts = mapping.fer.value_counts()
-    assert counts["happy"] == 21 and counts["sad"] == 16 and counts["disgusted"] == 2

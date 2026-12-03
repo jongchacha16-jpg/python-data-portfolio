@@ -37,13 +37,19 @@ jobs:
     timeout-minutes: 10
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
+      # 액션은 v7 로 둔다. v4/v5 는 Node 20 을 대상으로 해서 러너가 Node 24 로 강제
+      # 실행하며 폐기 예고 경고를 띄웠다(깨진 것은 아니었다). 이 워크플로가 쓰는 입력은
+      # python-version / cache / cache-dependency-path 뿐이고, v7 에서 제거된
+      # pip-install 입력이나 v7 의 fork PR 차단(pull_request_target·workflow_run)에
+      # 해당하지 않아 올려도 동작이 바뀌지 않는다.
+      #
       # Dockerfile 이 python:3.11-slim 이다. 서비스가 실제로 도는 버전으로 맞춘다.
       # 로컬 개발 환경은 3.13 이지만, 배포되는 쪽이 3.11 이므로 그쪽을 검증한다.
       # 2026-12-02 에 python:3.11-slim 컨테이너에서 아래와 같은 설치·실행으로
       # 4 passed / 6 skipped 를 먼저 확인하고 이 워크플로를 썼다.
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
           cache: pip
